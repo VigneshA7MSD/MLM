@@ -21,7 +21,7 @@ if (!libraries.length || new Set(libraries.map((library) => library.schema)).siz
 }
 const savedSchema = (() => { try { return localStorage.getItem(LIBRARY_KEY); } catch { return null; } })();
 const initialLibrary = libraries.find((library) => library.schema === savedSchema) || libraries[0];
-export const state = { isDemo: false, session: null, profile: null, settings: {}, schoolName: initialLibrary.name, library: initialLibrary };
+export const state = { isDemo: false, session: null, profile: null, isMasterAdmin: false, settings: {}, schoolName: initialLibrary.name, library: initialLibrary };
 let publicClient = null;
 
 export const withTimeout = (promise, ms, msg) => Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
@@ -78,6 +78,7 @@ export async function selectLibrary(schema) {
   if (!state.isDemo) sb = clientForSchema(library.schema);
   state.session = null;
   state.profile = null;
+  state.isMasterAdmin = false;
   state.settings = {};
   state.schoolName = library.name;
   if (!state.isDemo) await loadSession();
@@ -129,11 +130,8 @@ export async function loadSession() {
   const { data } = await sb.auth.getSession(); state.session = data.session || null;
   if (state.session) {
     await loadProfile();
-    if (!state.profile && state.session.user.user_metadata?.library_schema === state.library.schema) {
-      must(await sb.rpc("ensure_library_profile"));
-      await loadProfile();
-    }
-  } else state.profile = null;
+    state.isMasterAdmin = !!must(await sb.schema("public").rpc("is_master_admin"));
+  } else { state.profile = null; state.isMasterAdmin = false; }
   return state.session;
 }
 export async function loadProfile() {
@@ -146,7 +144,22 @@ export const isActiveStaff = () => !!state.profile?.active;
 export const username = () => state.profile?.username || state.profile?.email || "";
 export async function signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw new Error(error.message); }
 export async function signUp(email, password, fullName) {
-  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: fullName, library_schema: state.library.schema } } }); if (error) throw new Error(error.message); return data;
+  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: fullName } } }); if (error) throw new Error(error.message); return data;
+}
+export async function addLibraryStaff(email, fullName) {
+  const { error } = await sb.rpc("provision_library_staff", { p_email: email, p_full_name: fullName });
+  if (error) throw new Error(friendly(error));
+}
+export async function masterLibraryOverview() {
+  const { data, error } = await sb.schema("public").rpc("master_library_overview");
+  if (error) throw new Error(friendly(error));
+  return data || [];
+}
+export async function setLibraryAdmin(schema, email, active) {
+  const { error } = await sb.schema("public").rpc("master_set_library_admin", {
+    p_schema_name: schema, p_email: email, p_active: active,
+  });
+  if (error) throw new Error(friendly(error));
 }
 export async function registerLibrary(name, schema) {
   if (!isAdmin()) throw new Error("Only an active Administrator can register a library.");
@@ -177,7 +190,7 @@ export async function unregisterLibrary(schema) {
   if (error) throw new Error(friendly(error));
   libraries = libraries.filter((library) => library.schema !== schema);
 }
-export async function signOut() { await sb.auth.signOut(); state.session = null; state.profile = null; }
+export async function signOut() { await sb.auth.signOut(); state.session = null; state.profile = null; state.isMasterAdmin = false; }
 
 /* ----------------------------- settings ----------------------------- */
 export async function loadSettings() {
