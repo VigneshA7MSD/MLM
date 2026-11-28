@@ -12,7 +12,7 @@ const NAV = [
   { group: "Collection", items: [["books", "Book Catalogue", "books"], ["lost", "Lost & Damaged", "alert"], ["stock", "Stock Verification", "scan"], ["holdings", "Non-accessioned", "gift"], ["magazines", "Magazines", "mag"], ["acquisitions", "Acquisitions", "cart"]] },
   { group: "People", items: [["members", "Members", "users"], ["history", "Student History", "history"], ["lifecycle", "Promotions & Status", "student"]] },
   { group: "Reading Programme", items: [["classroom", "Classroom Reading", "class"], ["individual", "Individual Reading", "star"], ["timetable", "Class Timetable", "clock"]] },
-  { group: "Administration", items: [["reports", "Reports & Export", "file"], ["users", "Users & Activity", "shield", "admin"], ["settings", "Settings & Backup", "settings"]] },
+  { group: "Administration", items: [["reports", "Reports & Export", "file"], ["users", "Users & Activity", "shield", "admin"], ["settings", "Settings & Backup", "settings"], ["master", "Master Admin", "shield", "master"]] },
 ];
 const ROUTES = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i[0], { title: i[1], icon: i[2], admin: i[3] === "admin" }])));
 const BOTTOM = [["dashboard", "Home", "home"], ["circulation", "Issue", "swap"], ["books", "Books", "books"], ["members", "Members", "users"]];
@@ -28,6 +28,13 @@ async function route() {
   const { name, params } = parseHash();
   if (name === "catalogue") { shellBuilt = false; closeNav(); return (await import("./pages/catalogue.js")).default.mount(root, { params, signedIn: !!api.state.session }); }
   if (!api.state.session) return renderAuth();
+  if (name === "master" && !api.state.isMasterAdmin) {
+    toast("warn", "Master Admins only"); location.hash = "#/dashboard"; return;
+  }
+  if (api.state.isMasterAdmin && (!api.state.profile?.active || name === "master")) {
+    shellBuilt = false; closeNav();
+    return (await import("./pages/master.js")).default.mount(root);
+  }
   if (!api.state.profile) return renderProblem("profile");
   if (!api.state.profile.active) return renderProblem("pending");
   const r = ROUTES[name] ? name : "dashboard"; const def = ROUTES[r];
@@ -70,7 +77,7 @@ function toggleCollapse() {
 async function buildShell() {
   try { await api.loadSettings(); } catch (e) { toast("err", "Could not load settings", e.message); }
   const p = api.state.profile; const admin = api.isAdmin();
-  const nav = NAV.map((g) => { const items = g.items.filter((i) => i[3] !== "admin" || admin); if (!items.length) return ""; return `<div class="nav-group"><div class="nav-title">${g.group}</div>${items.map(([k, label, ic]) => `<a href="#/${k}" data-route="${k}" title="${label}">${icon(ic, 20)}<span>${label}</span></a>`).join("")}</div>`; }).join("");
+  const nav = NAV.map((g) => { const items = g.items.filter((i) => (i[3] !== "admin" || admin) && (i[3] !== "master" || api.state.isMasterAdmin)); if (!items.length) return ""; return `<div class="nav-group"><div class="nav-title">${g.group}</div>${items.map(([k, label, ic]) => `<a href="#/${k}" data-route="${k}" title="${label}">${icon(ic, 20)}<span>${label}</span></a>`).join("")}</div>`; }).join("");
   root.innerHTML = `
     <div class="app">
       <aside class="sidebar" id="sidebar" aria-label="Main navigation">
@@ -172,7 +179,7 @@ function renderProblem(kind) {
   root.innerHTML = `<div class="auth-screen"><div class="auth-card glass" style="text-align:center">
     <div class="brand"><div class="brand-logo">${icon(pending ? "lock" : "alert", 30)}</div></div>
     <h1>${pending ? "Awaiting approval" : "Account not set up"}</h1>
-    <p class="sub">${pending ? "Your account was created, but an Administrator must activate it before you can use the library system." : "No staff profile was found in this library. Check the selected library, make sure its schema is installed, then sign out and register an account for this library."}</p>
+    <p class="sub">${pending ? "Your account was created, but an Administrator must activate it before you can use the library system." : "This account is not authorized for the selected library yet. Ask that library's Administrator or the Master Admin to grant access, then check again. You can use this same account in any library where it has been authorized."}</p>
     <div class="actions" style="justify-content:center"><button class="btn" id="p-refresh">${icon("history", 17)} Check again</button><button class="btn primary" id="p-out">${icon("logout", 17)} Sign out</button></div></div></div>`;
   $("#p-refresh").onclick = async () => { await api.loadSession(); route(); }; $("#p-out").onclick = async () => { await api.signOut(); renderAuth(); };
 }
